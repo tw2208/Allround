@@ -1746,6 +1746,7 @@ textarea{
     <select id="newProjectStatus">
       <option value="running">Laufende Baustelle</option>
       <option value="upcoming">Anstehende Baustelle</option>
+      <option value="completed">Abgeschlossen</option>
     </select>
 
     <label>Art der Baustelle</label>
@@ -1840,6 +1841,7 @@ textarea{
   <div class="project-status-tabs" id="projectStatusTabs">
     <button class="project-status-tab active" data-status="running" onclick="showProjectStatus('running',this)">Laufende Baustellen <span class="project-status-count" id="projectStatusRunningCount">0</span></button>
     <button class="project-status-tab" data-status="upcoming" onclick="showProjectStatus('upcoming',this)">Anstehende Baustellen <span class="project-status-count" id="projectStatusUpcomingCount">0</span></button>
+    <button class="project-status-tab" data-status="completed" onclick="showProjectStatus('completed',this)">Abgeschlossen <span class="project-status-count" id="projectStatusCompletedCount">0</span></button>
   </div>
 
   <div class="actions project-type-manage-actions">
@@ -1869,7 +1871,7 @@ textarea{
 
   <div class="card">
     <b>Allround Weber PWA</b>
-    <div class="blue" style="margin-top:6px;">Version 1.70</div>
+    <div class="blue" style="margin-top:6px;">Version 1.71</div>
     <div class="muted" style="margin-top:8px;">Die Daten werden lokal auf diesem Gerät gespeichert.</div>
   </div>
 
@@ -2035,7 +2037,7 @@ textarea{
 
 <script>
 const DBKEY='allround_weber_pwa_v1';
-const APP_VERSION='1.70';
+const APP_VERSION='1.71';
 const STARTUP_SAFETY_KEY='allround_weber_startup_safety_v1';
 let db={diary:[],customers:[],projects:[]};
 let dbLoadState={hadStored:false,parseFailed:false,error:''};
@@ -2193,7 +2195,7 @@ const SYNC_ROLLBACK_KEY='allround_weber_sync_rollback_v1';
 const SYNC_PENDING_KEY='allround_weber_sync_pending_v1';
 const SYNC_FIELDS={
   customers:['name','contact','street','zip','place','phone','email','notes'],
-  projects:['customerId','customerName','status','type','name','address','plan','inverter','storage','modules','moduleRows','roofAreas','pvForecast','roofType','windowArea','invoiceTaxRate','invoiceServiceDate','lexwareDraftId','lexwareDraftCreatedAt','lexwareDraftResourceUri'],
+  projects:['customerId','customerName','status','type','name','address','plan','inverter','storage','modules','moduleRows','roofAreas','pvForecast','roofType','windowArea','invoiceTaxRate','invoiceServiceDate','lexwareDraftId','lexwareDraftCreatedAt','lexwareDraftResourceUri','completedAt'],
   diary:['projectId','customerIndex','customerName','site','date','start','end','pause','hours','note','mat','ownHours','employeeHours'],
   customProjectTypes:['name'],
   hourPayments:['name','paid','paidDate','paidHours','entries'],
@@ -2654,7 +2656,7 @@ function renderMaterialDemand(){
   const sel=document.getElementById('mdPvProject');
   if(sel){
     const current=sel.value;
-    const pvProjects=(db.projects||[]).filter(p=>p.type==='pv');
+    const pvProjects=(db.projects||[]).filter(p=>p.type==='pv' && (p.status||'running')!=='completed');
     sel.innerHTML='<option value="">— manuell eingeben —</option>'+pvProjects.map(p=>{
       const liveCustomer=customerById(p.customerId);
       const customerName=liveCustomer?.name||p.customerName||'';
@@ -2940,7 +2942,7 @@ function refreshDiaryProjectSelect(selectedProjectId=''){
   const select=document.getElementById('diaryProject');
   if(!select)return;
 
-  const projects=(db.projects||[]).slice().sort((a,b)=>
+  const projects=(db.projects||[]).filter(p=>(p.status||'running')!=='completed').slice().sort((a,b)=>
     (a.name||'').localeCompare(b.name||'','de',{sensitivity:'base'})
   );
 
@@ -4645,19 +4647,21 @@ let activeProjectStatus='running';
 setTimeout(()=>refreshProjectTypeUI(activeProjectType),0);
 
 function projectStatusName(status){
-  return status==='upcoming'?'Anstehende Baustelle':'Laufende Baustelle';
+  return status==='completed'?'Abgeschlossen':status==='upcoming'?'Anstehende Baustelle':'Laufende Baustelle';
 }
 
 function refreshProjectStatusUI(){
   const running=(db.projects||[]).filter(p=>(p.status||'running')==='running').length;
   const upcoming=(db.projects||[]).filter(p=>(p.status||'running')==='upcoming').length;
+  const completed=(db.projects||[]).filter(p=>(p.status||'running')==='completed').length;
   const rc=document.getElementById('projectStatusRunningCount'); if(rc)rc.textContent=running;
   const uc=document.getElementById('projectStatusUpcomingCount'); if(uc)uc.textContent=upcoming;
+  const cc=document.getElementById('projectStatusCompletedCount'); if(cc)cc.textContent=completed;
   document.querySelectorAll('.project-status-tab').forEach(b=>b.classList.toggle('active',b.dataset.status===activeProjectStatus));
 }
 
 function showProjectStatus(status,button){
-  activeProjectStatus=status==='upcoming'?'upcoming':'running';
+  activeProjectStatus=status==='completed'?'completed':status==='upcoming'?'upcoming':'running';
   document.querySelectorAll('.project-status-tab').forEach(b=>b.classList.toggle('active',b.dataset.status===activeProjectStatus));
   if(button) button.classList.add('active');
   refreshProjectTypeUI(activeProjectType);
@@ -5270,6 +5274,94 @@ function projectPhotosHtml(project,entries){
     </details>`;
 }
 
+
+function completeProject(projectId){
+  const project=(db.projects||[]).find(p=>p.id===projectId);
+  if(!project)return;
+  if(!window.confirm(`Baustelle „${project.name||'Baustelle'}“ wirklich abschließen?\n\nSie wird nach „Abgeschlossen“ verschoben und erscheint nicht mehr in Baustellen-Auswahllisten.`))return;
+  const before=syncClone(project);
+  project.status='completed';
+  project.completedAt=new Date().toISOString();
+  syncTouchChanged(before,project,SYNC_FIELDS.projects);
+  saveDB();
+  refreshDiaryProjectSelect('');
+  renderMaterialDemand();
+  refreshProjectTypeUI(activeProjectType);
+  renderProjectTab();
+  toast('Baustelle abgeschlossen');
+}
+
+function projectArchivePdfLines(project){
+  const customer=customerById(project.customerId);
+  const entries=diaryEntriesForProject(project).slice().sort((a,b)=>String(a.date||'').localeCompare(String(b.date||'')));
+  const lines=[];
+  const add=(t='')=>lines.push(String(t));
+  const val=v=>String(v??'').trim()||'—';
+  add('GESAMTAKTE BAUSTELLE'); add('');
+  add(`Kunde: ${val(customer?.name||project.customerName)}`);
+  if(customer?.contact)add(`Ansprechpartner: ${customer.contact}`);
+  if(customer)add(`Kundenanschrift: ${val(customerAddress(customer))}`);
+  if(customer?.phone)add(`Telefon: ${customer.phone}`);
+  if(customer?.email)add(`E-Mail: ${customer.email}`);
+  if(customer?.notes)add(`Kundennotiz: ${customer.notes}`);
+  add(''); add('BAUSTELLE');
+  add(`Vorhaben: ${val(project.name)}`); add(`Art: ${projectTypeName(project.type||'pv')}`); add(`Status: Abgeschlossen`);
+  add(`Baustellenadresse: ${val(project.address)}`); if(project.plan)add(`Beschreibung / Planung: ${project.plan}`);
+  if(project.completedAt)add(`Abgeschlossen am: ${new Date(project.completedAt).toLocaleDateString('de-DE')}`);
+  if((project.type||'pv')==='pv'){
+    add(`Wechselrichter: ${val(project.inverter)}`); add(`Speicher: ${val(project.storage)}`); add(`Module: ${val(project.modules)}`); add(`Modulreihen: ${moduleRowsText(project.moduleRows)}`); add(`Dachart: ${val(project.roofType)}`);
+    if(project.pvForecast){const f=project.pvForecast;add(`Ertragsprognose: ${Math.round(Number(f.yearly)||0)} kWh/Jahr · ${Math.round(Number(f.specific)||0)} kWh/kWp · ${val(f.source)}`);}
+  }
+  if(project.type==='fenster')add(`Fensterfläche: ${val(project.windowArea)} m²`);
+  add(`Meine Stunden gesamt: ${formatHoursNumber(ownHoursForProject(project))}`);
+  add(''); add('BAUTAGEBUCH');
+  if(!entries.length)add('Keine Bautagebucheinträge.');
+  entries.forEach((e,i)=>{
+    add(`${i+1}. ${val(e.date)} · ${val(e.start)}–${val(e.end)} · ${val(e.hours||formatHoursNumber(Number(e.ownHours)||0))}`);
+    if(e.note)add(`   Notiz: ${e.note}`); if(e.mat||e.material)add(`   Material: ${e.mat||e.material}`);
+    (Array.isArray(e.employeeHours)?e.employeeHours:[]).forEach(r=>add(`   Mitarbeiter ${val(r.name)}: ${formatHoursNumber(Number(r.hours)||0)}`));
+  });
+  const mats=(project.type||'pv')==='pv'?usedProjectMaterialRows(project):[];
+  add(''); add('MATERIALLISTE');
+  if(!mats.length)add('Keine ausgefüllten Materialpositionen.');
+  mats.forEach(r=>add(`${r.name}: ${val(r.qty)} ${r.unit} · bestellt ${r.ordered?'ja':'nein'} · verladen ${r.loaded?'ja':'nein'} · verbaut ${r.installed?'ja':'nein'}`));
+  const {positions}=invoicePositionsForProject(project);
+  add(''); add('RECHNUNGSPOSITIONEN');
+  if(!positions.length)add('Keine Rechnungspositionen.');
+  positions.forEach(p=>add(`${p.label}: ${p.qty} ${p.unit} × ${formatMoney(p.unitPrice)} = ${formatMoney(p.total)}`));
+  const total=positions.reduce((sum,p)=>sum+(Number(p.total)||0),0); if(positions.length)add(`Summe netto: ${formatMoney(total)}`);
+  add(''); add(`Baustellenfotos: ${[...new Set(entries.map(e=>e.photoId).filter(Boolean))].length} gespeichert`);
+  add(`Export erstellt: ${new Date().toLocaleString('de-DE')}`);
+  return lines;
+}
+
+function buildTextArchivePdfBlob(project,lines){
+  const W=595.28,H=841.89,left=42,top=48,bottom=42,maxWidth=510;
+  const pages=[]; let ops=[],y=top;
+  const num=n=>Number(n).toFixed(2).replace(/\.00$/,''); const py=t=>H-t;
+  const text=(txt,x,t,size=9,bold=false)=>ops.push(`BT /${bold?'F2':'F1'} ${num(size)} Tf ${num(x)} ${num(py(t))} Td (${pdfEscapeText(txt)}) Tj ET`);
+  const wrap=(str,max=92)=>{const words=pdfLatin1(str).split(/\s+/);const out=[];let line='';for(const w of words){if(!w)continue;const n=line?line+' '+w:w;if(n.length>max){if(line)out.push(line);line=w}else line=n}if(line)out.push(line);return out.length?out:[''];};
+  const newPage=()=>{if(ops.length)pages.push(ops.join('\n'));ops=[];y=top;text('Allround Weber – Baustellen-Gesamtakte',left,y,13,true);y+=22;};
+  newPage();
+  for(const raw of lines){const heading=/^(GESAMTAKTE BAUSTELLE|BAUSTELLE|BAUTAGEBUCH|MATERIALLISTE|RECHNUNGSPOSITIONEN)$/.test(raw);const chunks=wrap(raw,heading?70:92);for(const chunk of chunks){if(y>H-bottom){newPage();}text(chunk,left,y,heading?11:9,heading);y+=heading?16:13;}if(raw==='')y+=4;}
+  if(ops.length)pages.push(ops.join('\n'));
+  const pageContents=pages.map((content,i)=>content+`\nBT /F1 7 Tf 42 22 Td (Allround Weber - Gesamtakte - Seite ${i+1} von ${pages.length}) Tj ET`);
+  const objects=[];const add=o=>{objects.push(o);return objects.length};const f1=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');const f2=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');const pagesId=add('');const catalogId=add(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`);const kids=[];
+  pageContents.forEach(content=>{const cid=add(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);const pid=add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${num(W)} ${num(H)}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >> >> /Contents ${cid} 0 R >>`);kids.push(`${pid} 0 R`)});objects[pagesId-1]=`<< /Type /Pages /Count ${kids.length} /Kids [${kids.join(' ')}] >>`;
+  let pdf='%PDF-1.4\n%âãÏÓ\n';const offsets=[0];objects.forEach((o,i)=>{offsets.push(pdf.length);pdf+=`${i+1} 0 obj\n${o}\nendobj\n`});const xref=pdf.length;pdf+=`xref\n0 ${objects.length+1}\n0000000000 65535 f \n`;for(let i=1;i<=objects.length;i++)pdf+=String(offsets[i]).padStart(10,'0')+' 00000 n \n';pdf+=`trailer\n<< /Size ${objects.length+1} /Root ${catalogId} 0 R >>\nstartxref\n${xref}\n%%EOF`;const bytes=new Uint8Array(pdf.length);for(let i=0;i<pdf.length;i++)bytes[i]=pdf.charCodeAt(i)&255;return new Blob([bytes],{type:'application/pdf'});
+}
+
+async function exportCompletedProjectPdf(projectId){
+  try{
+    const project=(db.projects||[]).find(p=>p.id===projectId);if(!project){toast('Baustelle nicht gefunden');return;}
+    const customer=customerById(project.customerId);const customerName=customer?.name||project.customerName||'Kunde';
+    const filename=`Baustellenakte_${pdfSafeFilenamePart(customerName)}_${pdfSafeFilenamePart(project.name||'Baustelle')}_${localIsoDate()}.pdf`;
+    const blob=buildTextArchivePdfBlob(project,projectArchivePdfLines(project));const file=new File([blob],filename,{type:'application/pdf'});
+    if(navigator.share){let canShare=true;try{if(navigator.canShare)canShare=navigator.canShare({files:[file]})}catch(e){canShare=false}if(canShare){try{await navigator.share({title:'Baustellen-Gesamtakte',text:`${customerName} - ${project.name||'Baustelle'}`,files:[file]});toast('PDF bereit');return}catch(err){if(err?.name==='AbortError')return}}}
+    const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=filename;a.rel='noopener';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);toast('PDF exportiert');
+  }catch(err){console.error('Gesamtakten-PDF fehlgeschlagen',err);toast('PDF-Export fehlgeschlagen');}
+}
+
 function renderProjectTab(){
   const el=document.getElementById('projectTabContent');
   if(!el) return;
@@ -5280,7 +5372,7 @@ function renderProjectTab(){
     .sort((a,b)=>(a.name||'').localeCompare(b.name||'','de',{sensitivity:'base'}));
 
   if(!projects.length){
-    el.innerHTML=`<div class="card"><div class="muted">Noch keine ${activeProjectStatus==='upcoming'?'anstehenden':'laufenden'} Baustellen in „${projectTypeName(activeProjectType)}“ angelegt.</div></div>`;
+    el.innerHTML=`<div class="card"><div class="muted">Noch keine ${activeProjectStatus==='completed'?'abgeschlossenen':activeProjectStatus==='upcoming'?'anstehenden':'laufenden'} Baustellen in „${projectTypeName(activeProjectType)}“ angelegt.</div></div>`;
     return;
   }
 
@@ -5324,6 +5416,7 @@ function renderProjectTab(){
           <div class="actions" style="margin-top:10px;">
             <button class="btn btn2" type="button" onclick="editProject('${escapeHtml(project.id)}')">✏️ Bearbeiten</button>
             ${customer?`<button class="btn btn2" type="button" onclick="openCustomerById('${escapeHtml(customer.id)}')">Kunde öffnen</button>`:''}
+            ${(project.status||'running')!=='completed'?`<button class="btn btn2" type="button" onclick="completeProject('${escapeHtml(project.id)}')">✓ Baustelle abschließen</button>`:`<button class="btn btn2" type="button" onclick="exportCompletedProjectPdf('${escapeHtml(project.id)}')">📄 Gesamtakte als PDF</button>`}
             <button class="btn btn2 diary-danger" type="button" onclick="deleteProject('${escapeHtml(project.id)}')">🗑️ Löschen</button>
           </div>
         </div>
