@@ -1,4 +1,4 @@
-const CACHE = 'allround-weber-v71';
+const CACHE = 'allround-weber-v72';
 const ASSETS = [
   './index.html',
   './manifest.webmanifest',

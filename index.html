@@ -1871,7 +1871,7 @@ textarea{
 
   <div class="card">
     <b>Allround Weber PWA</b>
-    <div class="blue" style="margin-top:6px;">Version 1.71</div>
+    <div class="blue" style="margin-top:6px;">Version 1.72</div>
     <div class="muted" style="margin-top:8px;">Die Daten werden lokal auf diesem Gerät gespeichert.</div>
   </div>
 
@@ -2037,7 +2037,7 @@ textarea{
 
 <script>
 const DBKEY='allround_weber_pwa_v1';
-const APP_VERSION='1.71';
+const APP_VERSION='1.72';
 const STARTUP_SAFETY_KEY='allround_weber_startup_safety_v1';
 let db={diary:[],customers:[],projects:[]};
 let dbLoadState={hadStored:false,parseFailed:false,error:''};
@@ -3181,11 +3181,12 @@ async function loadStoredPhotos(selector,dataAttribute){
 
 
 
-function addEmployeeHourRow(name='',hours=''){
+function addEmployeeHourRow(name='',hours='',originalIndex=null){
   const wrap=document.getElementById('employeeHoursRows');
   if(!wrap) return;
   const row=document.createElement('div');
   row.className='employee-hour-row';
+  if(originalIndex!==null)row.dataset.originalIndex=String(originalIndex);
   row.innerHTML=`
     <input class="employee-hour-name" type="text" placeholder="Name Mitarbeiter" value="${escapeHtml(String(name||''))}" oninput="calcEmployeeHours()">
     <input class="employee-hour-value" type="number" min="0" step="0.25" inputmode="decimal" placeholder="Std." value="${escapeHtml(String(hours||''))}" oninput="calcEmployeeHours()">
@@ -3195,8 +3196,9 @@ function addEmployeeHourRow(name='',hours=''){
   calcEmployeeHours();
 }
 
-function getEmployeeHours(){
+function getEmployeeHours(includeIndex=false){
   return [...document.querySelectorAll('.employee-hour-row')].map(row=>({
+    ...(includeIndex?{originalIndex:row.dataset.originalIndex}:{}),
     name:row.querySelector('.employee-hour-name')?.value.trim()||'',
     hours:Number(String(row.querySelector('.employee-hour-value')?.value||0).replace(',','.'))||0
   })).filter(x=>x.name && x.hours>0);
@@ -3212,7 +3214,7 @@ function setEmployeeHours(rows=[]){
   const wrap=document.getElementById('employeeHoursRows');
   if(!wrap) return;
   wrap.innerHTML='';
-  (Array.isArray(rows)?rows:[]).forEach(x=>addEmployeeHourRow(x.name,x.hours));
+  (Array.isArray(rows)?rows:[]).forEach((x,i)=>addEmployeeHourRow(x.name,x.hours,i));
   calcEmployeeHours();
 }
 
@@ -3242,93 +3244,19 @@ function getEmployeePayment(name){
   return getHourPayments().find(p=>employeeKey(p.name)===key)||null;
 }
 
-function setEmployeePaid(name,checked){
-  const payments=getHourPayments();
-  const key=employeeKey(name);
-  const index=payments.findIndex(p=>employeeKey(p.name)===key);
-
+function setEmployeeEntryPaid(entryIndex,rowIndex,checked,date){
+  const entry=db.diary[entryIndex];
+  const row=entry?.employeeHours?.[rowIndex];
+  if(!row)return;
+  const previous=syncClone(entry);
   if(checked){
-    const unpaidEntries=[];
-    let paidHours=0;
-
-    db.diary.forEach(entry=>{
-      (Array.isArray(entry.employeeHours)?entry.employeeHours:[]).forEach(row=>{
-        if(employeeKey(row.name)===key && Number(row.hours)>0){
-          paidHours+=Number(row.hours)||0;
-          unpaidEntries.push({
-            date:entry.date||'',
-            site:entry.site||'Baustelle',
-            hours:Number(row.hours)||0
-          });
-        }
-      });
-    });
-
-    if(paidHours<=0){
-      toast('Keine offenen Stunden vorhanden');
-      renderHoursAccounts();
-      return;
-    }
-
-    const today=new Date();
-    const payDate=[
-      today.getFullYear(),
-      String(today.getMonth()+1).padStart(2,'0'),
-      String(today.getDate()).padStart(2,'0')
-    ].join('-');
-
-    const payment=syncPrepareNew({
-      id:index>=0?(payments[index].id||makeStableId('pay')):makeStableId('pay'),
-      name,paid:true,paidDate:payDate,paidHours,entries:unpaidEntries,createdAt:index>=0?(payments[index].createdAt||syncNow()):syncNow(),
-      fieldVersions:index>=0?syncClone(payments[index].fieldVersions||{}):{}
-    },'hourPayments',SYNC_FIELDS.hourPayments,'pay');
-
-    if(index>=0) payments[index]=payment;
-    else payments.push(payment);
-
-    // Mark all current rows for this employee as paid, preserving history.
-    db.diary.forEach(entry=>{
-      let changed=false;
-      (Array.isArray(entry.employeeHours)?entry.employeeHours:[]).forEach(row=>{
-        if(employeeKey(row.name)===key && Number(row.hours)>0){row.paid=true;row.paidDate=payDate;changed=true;}
-      });
-      if(changed)syncTouchRecord(entry,['employeeHours']);
-    });
-
-    saveDB();
-    renderHoursAccounts();
-    toast('Stunden als bezahlt markiert');
-  }else{
-    if(index>=0){syncTombstone('hourPayments',payments[index]);payments.splice(index,1);}
-    // Undo latest paid status for this employee.
-    db.diary.forEach(entry=>{
-      let changed=false;
-      (Array.isArray(entry.employeeHours)?entry.employeeHours:[]).forEach(row=>{
-        if(employeeKey(row.name)===key){delete row.paid;delete row.paidDate;changed=true;}
-      });
-      if(changed)syncTouchRecord(entry,['employeeHours']);
-    });
-    saveDB();
-    renderHoursAccounts();
-    toast('Bezahlstatus zurückgesetzt');
-  }
-}
-
-function changeEmployeePaidDate(name,value){
-  const key=employeeKey(name);
-  const payment=getHourPayments().find(p=>employeeKey(p.name)===key);
-  if(!payment) return;
-  const oldPayment=syncClone(payment);
-  payment.paidDate=value||'';
-  syncTouchChanged(oldPayment,payment,['paidDate']);
-  db.diary.forEach(entry=>{
-    let changed=false;
-    (Array.isArray(entry.employeeHours)?entry.employeeHours:[]).forEach(row=>{
-      if(employeeKey(row.name)===key && row.paid){row.paidDate=value||'';changed=true;}
-    });
-    if(changed)syncTouchRecord(entry,['employeeHours']);
-  });
-  saveDB();
+    const now=new Date();
+    row.paid=true;
+    row.paidDate=date||row.paidDate||[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
+  }else{delete row.paid;delete row.paidDate;}
+  syncTouchRecord(entry,['employeeHours']);
+  if(!saveDB()){db.diary[entryIndex]=previous;toast('Speichern fehlgeschlagen');}
+  else toast(checked?'Eintrag als bezahlt markiert':'Eintrag wieder offen');
   renderHoursAccounts();
 }
 
@@ -3338,9 +3266,9 @@ function renderHoursAccounts(){
 
   const people=new Map();
 
-  db.diary.forEach(entry=>{
+  db.diary.forEach((entry,entryIndex)=>{
     const rows=Array.isArray(entry.employeeHours)?entry.employeeHours:[];
-    rows.forEach(row=>{
+    rows.forEach((row,rowIndex)=>{
       const name=(row.name||'').trim();
       const hours=Number(row.hours)||0;
       if(!name || hours<=0) return;
@@ -3349,6 +3277,7 @@ function renderHoursAccounts(){
       const person=people.get(key);
 
       const item={
+        entryIndex,rowIndex,
         date:entry.date||'',
         site:entry.site||'Baustelle',
         hours,
@@ -3399,29 +3328,15 @@ function renderHoursAccounts(){
                 <span>${escapeHtml(e.date)}</span>
                 <span>${escapeHtml(e.site)}</span>
                 <span class="hours-entry-hours">${formatHoursNumber(e.hours)}</span>
+                <label class="paid-check" style="grid-column:2 / -1;font-size:12px"><input type="checkbox" ${e.paid?'checked':''} onchange="setEmployeeEntryPaid(${e.entryIndex},${e.rowIndex},this.checked)"> Bezahlt</label>
               </div>
             `).join('')}
           </div>
         `:'<div class="muted" style="margin-top:8px;">Keine offenen Stunden.</div>'}
 
         <div class="rule"></div>
-        <div class="paid-control">
-          <label class="paid-check">
-            <input type="checkbox" ${person.total===0 && person.paidEntries.length?'checked':''}
-              onchange="setEmployeePaid('${escapeJsString(person.name)}',this.checked)"
-              ${person.total===0 && !person.paidEntries.length?'disabled':''}>
-            <span>Bezahlt</span>
-          </label>
-          ${(person.total===0 && person.paidEntries.length)?`
-            <div class="paid-date-wrap">
-              <span class="muted">Zahldatum</span>
-              <input type="date" value="${latestPaid}" onchange="changeEmployeePaidDate('${escapeJsString(person.name)}',this.value)">
-            </div>
-          `:''}
-        </div>
-
         ${person.paidEntries.length?`
-          <details class="paid-history">
+          <details class="paid-history" open>
             <summary>Bezahlte Stunden anzeigen (${formatHoursNumber(person.paidEntries.reduce((s,e)=>s+e.hours,0))})</summary>
             <div style="margin-top:7px;">
               ${person.paidEntries.map(e=>`
@@ -3429,6 +3344,8 @@ function renderHoursAccounts(){
                   <span>${escapeHtml(e.date)}</span>
                   <span>${escapeHtml(e.site)}<small>${e.paidDate?' · bezahlt '+escapeHtml(e.paidDate):''}</small></span>
                   <span class="hours-entry-hours">${formatHoursNumber(e.hours)}</span>
+                <label class="paid-check" style="grid-column:2 / -1;font-size:12px"><input type="checkbox" ${e.paid?'checked':''} onchange="setEmployeeEntryPaid(${e.entryIndex},${e.rowIndex},this.checked)"> Bezahlt</label>
+                  <label class="paid-date-wrap" style="grid-column:2 / -1"><span class="muted">Zahldatum</span><input type="date" value="${escapeHtml(e.paidDate)}" onchange="setEmployeeEntryPaid(${e.entryIndex},${e.rowIndex},true,this.value)"></label>
                 </div>
               `).join('')}
             </div>
@@ -3499,10 +3416,10 @@ async function saveDiary(){
     note:document.getElementById('note').value,
     mat:document.getElementById('mat').value,
     ownHours:calculatedWorkHoursNumber(),
-    employeeHours:getEmployeeHours().map(row=>{
+    employeeHours:getEmployeeHours(true).map(({originalIndex,...row})=>{
       if(previous && Array.isArray(previous.employeeHours)){
-        const oldRow=previous.employeeHours.find(old=>employeeKey(old.name)===employeeKey(row.name));
-        if(oldRow?.paid) return {...row,paid:true,paidDate:oldRow.paidDate||''};
+        const oldRow=originalIndex===undefined?null:previous.employeeHours[Number(originalIndex)];
+        if(oldRow?.paid && employeeKey(oldRow.name)===employeeKey(row.name) && Number(oldRow.hours)===Number(row.hours)) return {...row,paid:true,paidDate:oldRow.paidDate||''};
       }
       return row;
     }),
