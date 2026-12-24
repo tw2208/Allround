@@ -1472,6 +1472,21 @@ textarea{
     </div>
   </div>
 
+  <div class="card">
+    <button class="btn btn2" type="button" onclick="vmaOpenMonth()">Verpflegungspauschalen · Monatsabrechnung</button>
+  </div>
+  <div class="card" id="vmaMonthCard" hidden>
+    <div class="item"><div class="grow"><b>Verpflegung – Eigenbeleg</b></div><button class="diary-form-close" type="button" onclick="document.getElementById('vmaMonthCard').hidden=true">✕</button></div>
+    <label for="vmaIssuer">Name / Unternehmen (Eigenbeleg)</label>
+    <input id="vmaIssuer" type="text" value="Allround Weber" onchange="vmaSaveIssuer()">
+    <label for="vmaMonth">Abrechnungsmonat</label>
+    <input id="vmaMonth" type="month" onchange="vmaRenderMonth()">
+    <div class="hours"><span>Summe bestätigte Pauschalen</span><b class="green" id="vmaTotal">0,00 €</b></div>
+    <div class="muted" id="vmaStatus"></div>
+    <div id="vmaMonthRows"></div>
+    <button class="btn" type="button" id="vmaExportBtn" onclick="vmaExport()">PDF-Eigenbeleg für Lexware</button>
+    <div class="muted field-help">Nur eigene betrieblich berechtigte Inlandstage. Arbeitszeit wird nicht als Abwesenheit übernommen. Keine automatische Prüfung der Dreimonatsfrist.</div>
+  </div>
   <div id="entries"></div>
 
   <div class="card diary-entry-form-card" id="diaryEntryFormCard" hidden>
@@ -1515,6 +1530,34 @@ textarea{
       <div class="hours diary-work-hours">
         <span class="muted">Meine Arbeitszeit</span>
         <b class="green" id="hours">8,00 h</b>
+      </div>
+    </div>
+
+    <div class="diary-form-section">
+      <div class="diary-section-title">Verpflegungspauschale (Inland)</div>
+      <label for="vmaMode">Art der Auswärtstätigkeit</label>
+      <select id="vmaMode" onchange="vmaFormUpdate()">
+        <option value="">Noch nicht geprüft</option>
+        <option value="day">Auswärtstätigkeit ohne Übernachtung</option>
+        <option value="arrival">Anreisetag mit auswärtiger Übernachtung</option>
+        <option value="departure">Abreisetag mit auswärtiger Übernachtung</option>
+        <option value="full">Ganzer Kalendertag (24 Stunden auswärts)</option>
+        <option value="excluded">Nicht ansetzen</option>
+      </select>
+      <div id="vmaTripFields" hidden>
+        <div id="vmaTimeFields" hidden>
+          <div class="diary-time-grid">
+            <div><label for="vmaStart">Abfahrt / Beginn Abwesenheit</label><input id="vmaStart" type="time"></div>
+            <div><label for="vmaEnd">Rückkehr / Ende Abwesenheit</label><input id="vmaEnd" type="time"></div>
+          </div>
+          <div class="muted field-help">Nur tatsächliche berechtigte Abwesenheit erfassen, nicht die reine Arbeitszeit. Mehr als 8 Stunden = 14 € pro Tag; überlappende Zeiten werden nur einmal gezählt.</div>
+        </div>
+        <label for="vmaPlace">Tätigkeitsort / Baustellenadresse</label>
+        <input id="vmaPlace" type="text" placeholder="Baustellenadresse (optional aus Baustelle)">
+        <label for="vmaReason">Betrieblicher Reiseanlass</label>
+        <input id="vmaReason" type="text" placeholder="z. B. PV-Montage beim Kunden">
+        <label style="display:flex;align-items:flex-start;gap:8px;"><input style="width:auto;flex:none;" id="vmaConfirmed" type="checkbox"> Ich bestätige die tatsächliche betriebliche Auswärtstätigkeit im Inland und die steuerlichen Voraussetzungen (einschließlich Dreimonatsfrist).</label>
+        <div class="muted field-help">Bei längerer Tätigkeit am selben Ort, insbesondere mindestens drei Tage pro Woche, Dreimonatsfrist prüfen; bei nicht berechtigten Tagen „Nicht ansetzen“ wählen. Nachtfahrten ohne Übernachtung bitte separat manuell abrechnen.</div>
       </div>
     </div>
 
@@ -1871,7 +1914,7 @@ textarea{
 
   <div class="card">
     <b>Allround Weber PWA</b>
-    <div class="blue" style="margin-top:6px;">Version 1.72</div>
+    <div class="blue" style="margin-top:6px;">Version 1.73</div>
     <div class="muted" style="margin-top:8px;">Die Daten werden lokal auf diesem Gerät gespeichert.</div>
   </div>
 
@@ -2035,9 +2078,10 @@ textarea{
 </div></div>
 <div class="toast" id="toast"></div>
 
+<script src="./vma.js"></script>
 <script>
 const DBKEY='allround_weber_pwa_v1';
-const APP_VERSION='1.72';
+const APP_VERSION='1.73';
 const STARTUP_SAFETY_KEY='allround_weber_startup_safety_v1';
 let db={diary:[],customers:[],projects:[]};
 let dbLoadState={hadStored:false,parseFailed:false,error:''};
@@ -2196,7 +2240,7 @@ const SYNC_PENDING_KEY='allround_weber_sync_pending_v1';
 const SYNC_FIELDS={
   customers:['name','contact','street','zip','place','phone','email','notes'],
   projects:['customerId','customerName','status','type','name','address','plan','inverter','storage','modules','moduleRows','roofAreas','pvForecast','roofType','windowArea','invoiceTaxRate','invoiceServiceDate','lexwareDraftId','lexwareDraftCreatedAt','lexwareDraftResourceUri','completedAt'],
-  diary:['projectId','customerIndex','customerName','site','date','start','end','pause','hours','note','mat','ownHours','employeeHours'],
+  diary:['projectId','customerIndex','customerName','site','date','start','end','pause','hours','note','mat','ownHours','employeeHours','vma'],
   customProjectTypes:['name'],
   hourPayments:['name','paid','paidDate','paidHours','entries'],
   invoiceSettings:['standardHourlyRate'],
@@ -2471,15 +2515,18 @@ function syncHandleMessage(msg){
   if(msg.p!==SYNC_PROTOCOL)return;
   const {type,payload}=msg;
   if(type==='HELLO'){
+    if(payload.appVersion!==APP_VERSION){syncSend('ABORT',{reason:'version'});syncResetSession(false);syncStatus('Bitte beide Geräte auf Version '+APP_VERSION+' aktualisieren. Keine Daten übernommen.','bad');return;}
     syncRemoteHello=payload;syncPeerInfo();
     if(payload.deviceId===db.sync.deviceId){syncStatus('Beide Geräte haben dieselbe Geräte-ID. Sync abgebrochen.','bad');return}
     syncLocalDataset=syncBuildDataset();syncSend('DATASET',syncLocalDataset);syncStatus('Datenstände werden ausgetauscht …','warn');return;
   }
   if(type==='DATASET'){
+    if(syncRemoteHello?.appVersion!==APP_VERSION)return;
     syncRemoteDataset=payload;if(!syncLocalDataset)syncLocalDataset=syncBuildDataset();
     if(syncRole==='A')syncCoordinatorBuildPlan();return;
   }
   if(type==='MERGED'){
+    if(syncRemoteHello?.appVersion!==APP_VERSION)return;
     syncMergePlan=payload;syncRenderPlan(false);syncStageMerged(payload);syncSend('READY_TO_COMMIT',{syncId:payload.syncId});syncStatus('Zusammenführung geprüft. Warte auf Freigabe von Gerät A …','warn');return;
   }
   if(type==='READY_TO_COMMIT'&&syncRole==='A'){
@@ -2942,7 +2989,7 @@ function refreshDiaryProjectSelect(selectedProjectId=''){
   const select=document.getElementById('diaryProject');
   if(!select)return;
 
-  const projects=(db.projects||[]).filter(p=>(p.status||'running')!=='completed').slice().sort((a,b)=>
+  const projects=(db.projects||[]).filter(p=>(p.status||'running')!=='completed'||p.id===selectedProjectId).slice().sort((a,b)=>
     (a.name||'').localeCompare(b.name||'','de',{sensitivity:'base'})
   );
 
@@ -3376,6 +3423,8 @@ async function saveDiary(){
     toast('Der Tagebucheintrag konnte nicht mehr gefunden werden. Bitte Ansicht neu laden.');
     return;
   }
+  let vma;
+  try{vma=vmaReadForm(project)}catch(e){toast(e.message);return;}
   let photoId=previous?.photoId || null;
 
   if(pendingPhotoBlob){
@@ -3412,6 +3461,7 @@ async function saveDiary(){
     start:document.getElementById('start').value,
     end:document.getElementById('end').value,
     pause:'0',
+    vma,
     hours:document.getElementById('hours').textContent,
     note:document.getElementById('note').value,
     mat:document.getElementById('mat').value,
@@ -3474,6 +3524,7 @@ async function saveDiary(){
 }
 
 function clearDiary(){
+  vmaSetForm(null);
   document.getElementById('note').value='';
   document.getElementById('mat').value='';
   setEmployeeHours([]);
@@ -3519,6 +3570,7 @@ async function editDiaryEntry(indexOrId){
     editProjectId=match?.id||'';
   }
   refreshDiaryProjectSelect(editProjectId);
+  vmaSetForm(entry.vma,(db.projects||[]).find(p=>p.id===editProjectId));
 
   document.getElementById('note').value=entry.note||'';
   document.getElementById('mat').value=entry.mat||'';
@@ -3600,6 +3652,7 @@ function shiftDiaryDate(days){
 
 function openNewDiaryEntry(){
   resetDiaryEditMode();
+  vmaSetForm(null);
   document.getElementById('site').value='';
   document.getElementById('start').value='08:00';
   document.getElementById('end').value='16:00';
@@ -3629,6 +3682,7 @@ function toggleDiaryForm(open){
 }
 
 function renderDiary(){
+  vmaRenderMonth();
   const el=document.getElementById('entries');
   if(!el) return;
 
@@ -3682,6 +3736,7 @@ function renderDiary(){
           <div class="rule"></div>
           <div style="margin-top:8px;">${escapeHtml(x.note||'Keine Notiz')}</div>
           <div class="blue" style="margin-top:8px;">Material: ${escapeHtml(x.mat||'—')}</div>
+          <div class="muted" style="margin-top:8px;">${escapeHtml(vmaEntryText(x.vma))}</div>
           ${Array.isArray(x.employeeHours)&&x.employeeHours.length?`
             <div class="rule"></div>
             <b>Mitarbeiterstunden</b>
@@ -5252,17 +5307,17 @@ function projectArchivePdfLines(project){
   return lines;
 }
 
-function buildTextArchivePdfBlob(project,lines){
+function buildTextArchivePdfBlob(project,lines,title='Allround Weber – Baustellen-Gesamtakte',footer='Allround Weber - Gesamtakte'){
   const W=595.28,H=841.89,left=42,top=48,bottom=42,maxWidth=510;
   const pages=[]; let ops=[],y=top;
   const num=n=>Number(n).toFixed(2).replace(/\.00$/,''); const py=t=>H-t;
   const text=(txt,x,t,size=9,bold=false)=>ops.push(`BT /${bold?'F2':'F1'} ${num(size)} Tf ${num(x)} ${num(py(t))} Td (${pdfEscapeText(txt)}) Tj ET`);
   const wrap=(str,max=92)=>{const words=pdfLatin1(str).split(/\s+/);const out=[];let line='';for(const w of words){if(!w)continue;const n=line?line+' '+w:w;if(n.length>max){if(line)out.push(line);line=w}else line=n}if(line)out.push(line);return out.length?out:[''];};
-  const newPage=()=>{if(ops.length)pages.push(ops.join('\n'));ops=[];y=top;text('Allround Weber – Baustellen-Gesamtakte',left,y,13,true);y+=22;};
+  const newPage=()=>{if(ops.length)pages.push(ops.join('\n'));ops=[];y=top;text(title,left,y,13,true);y+=22;};
   newPage();
   for(const raw of lines){const heading=/^(GESAMTAKTE BAUSTELLE|BAUSTELLE|BAUTAGEBUCH|MATERIALLISTE|RECHNUNGSPOSITIONEN)$/.test(raw);const chunks=wrap(raw,heading?70:92);for(const chunk of chunks){if(y>H-bottom){newPage();}text(chunk,left,y,heading?11:9,heading);y+=heading?16:13;}if(raw==='')y+=4;}
   if(ops.length)pages.push(ops.join('\n'));
-  const pageContents=pages.map((content,i)=>content+`\nBT /F1 7 Tf 42 22 Td (Allround Weber - Gesamtakte - Seite ${i+1} von ${pages.length}) Tj ET`);
+  const pageContents=pages.map((content,i)=>content+`\nBT /F1 7 Tf 42 22 Td (${pdfEscapeText(footer)} - Seite ${i+1} von ${pages.length}) Tj ET`);
   const objects=[];const add=o=>{objects.push(o);return objects.length};const f1=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');const f2=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');const pagesId=add('');const catalogId=add(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`);const kids=[];
   pageContents.forEach(content=>{const cid=add(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);const pid=add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${num(W)} ${num(H)}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >> >> /Contents ${cid} 0 R >>`);kids.push(`${pid} 0 R`)});objects[pagesId-1]=`<< /Type /Pages /Count ${kids.length} /Kids [${kids.join(' ')}] >>`;
   let pdf='%PDF-1.4\n%âãÏÓ\n';const offsets=[0];objects.forEach((o,i)=>{offsets.push(pdf.length);pdf+=`${i+1} 0 obj\n${o}\nendobj\n`});const xref=pdf.length;pdf+=`xref\n0 ${objects.length+1}\n0000000000 65535 f \n`;for(let i=1;i<=objects.length;i++)pdf+=String(offsets[i]).padStart(10,'0')+' 00000 n \n';pdf+=`trailer\n<< /Size ${objects.length+1} /Root ${catalogId} 0 R >>\nstartxref\n${xref}\n%%EOF`;const bytes=new Uint8Array(pdf.length);for(let i=0;i<pdf.length;i++)bytes[i]=pdf.charCodeAt(i)&255;return new Blob([bytes],{type:'application/pdf'});
